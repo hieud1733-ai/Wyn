@@ -1,0 +1,562 @@
+-- WynzHub Client Visual Mockup - Black Theme + Splash Intro "wynz" + TopBar Visual Robux HUD + Toggle Image Button + Realistic Gift Toast
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+if playerGui:FindFirstChild("WynzHubGui") then
+	playerGui.WynzHubGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "WynzHubGui"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = playerGui
+
+-- Ảnh Doraemon (đổi số nếu cần ID khác)
+local TOGGLE_IMAGE_ID = "rbxassetid://142858474"
+
+local currentRobux = 0
+local displayedRobux = 0
+local isGiftFeatureEnabled = false
+local isProcessingGift = false
+local isHubVisible = true
+local animToken = 0
+local toastToken = 0
+
+local function formatNumber(n: number): string
+	local formatted = tostring(math.floor(n))
+	while true do
+		local k
+		formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+		if k == 0 then
+			break
+		end
+	end
+	return formatted
+end
+
+-- Lọc số linh hoạt: nhận cả "50000", "50,000" hoặc "50.000"
+local function parseCleanNumber(rawText: string): number?
+	local digitsOnly = string.gsub(rawText, "[%s,%.]", "")
+	if digitsOnly == "" then
+		return nil
+	end
+	local num = tonumber(digitsOnly)
+	if not num or num < 0 then
+		return nil
+	end
+	return math.floor(num)
+end
+
+-- Escape ký tự đặc biệt cho RichText
+local function escapeRichText(text: string): string
+	text = string.gsub(text, "&", "&amp;")
+	text = string.gsub(text, "<", "&lt;")
+	text = string.gsub(text, ">", "&gt;")
+	text = string.gsub(text, "\"", "&quot;")
+	text = string.gsub(text, "'", "&apos;")
+	return text
+end
+
+-- Chuẩn hóa tên người nhận & kiểm tra có đang ở cùng server không
+local function resolveRecipientInfo(rawTarget: string): (string, boolean)
+	local cleaned = string.match(rawTarget, "^%s*(.-)%s*$") or ""
+	if string.sub(cleaned, 1, 1) == "@" then
+		cleaned = string.sub(cleaned, 2)
+	end
+
+	local lowerTarget = string.lower(cleaned)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if string.lower(plr.Name) == lowerTarget or string.lower(plr.DisplayName) == lowerTarget then
+			if plr.DisplayName ~= plr.Name then
+				return string.format("%s (@%s)", plr.DisplayName, plr.Name), true
+			end
+			return plr.Name, true
+		end
+	end
+
+	return cleaned, false
+end
+
+-- ==================== SPLASH INTRO ("wynz") ====================
+local splashFrame = Instance.new("Frame")
+splashFrame.Name = "SplashFrame"
+splashFrame.Size = UDim2.new(1, 0, 1, 0)
+splashFrame.BackgroundColor3 = Color3.fromRGB(5, 5, 7)
+splashFrame.BackgroundTransparency = 0.15
+splashFrame.BorderSizePixel = 0
+splashFrame.ZIndex = 10
+splashFrame.Parent = screenGui
+
+local introText = Instance.new("TextLabel")
+introText.Name = "IntroText"
+introText.Size = UDim2.new(0, 400, 0, 120)
+introText.Position = UDim2.new(0.5, 0, 0.5, 0)
+introText.AnchorPoint = Vector2.new(0.5, 0.5)
+introText.BackgroundTransparency = 1
+introText.Text = "wynz"
+introText.TextColor3 = Color3.fromRGB(255, 255, 255)
+introText.TextTransparency = 1
+introText.Font = Enum.Font.GothamBlack
+introText.TextSize = 64
+introText.ZIndex = 11
+introText.Parent = splashFrame
+
+local introScale = Instance.new("UIScale")
+introScale.Scale = 0.7
+introScale.Parent = introText
+
+local introStroke = Instance.new("UIStroke")
+introStroke.Color = Color3.fromRGB(220, 220, 235)
+introStroke.Thickness = 1.5
+introStroke.Transparency = 1
+introStroke.Parent = introText
+
+-- ==================== POPUP THÔNG BÁO GIFT THÀNH CÔNG ====================
+local giftToastFrame = Instance.new("Frame")
+giftToastFrame.Name = "GiftSuccessToast"
+giftToastFrame.Size = UDim2.new(0, 460, 0, 64)
+giftToastFrame.Position = UDim2.new(0.5, 0, 0.14, 0)
+giftToastFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+giftToastFrame.BackgroundColor3 = Color3.fromRGB(6, 8, 16)
+giftToastFrame.BackgroundTransparency = 1
+giftToastFrame.BorderSizePixel = 0
+giftToastFrame.Visible = false
+giftToastFrame.ZIndex = 20
+giftToastFrame.Parent = screenGui
+
+Instance.new("UICorner", giftToastFrame).CornerRadius = UDim.new(0, 8)
+
+local toastStroke = Instance.new("UIStroke")
+toastStroke.Color = Color3.fromRGB(55, 65, 95)
+toastStroke.Thickness = 1
+toastStroke.Transparency = 1
+toastStroke.Parent = giftToastFrame
+
+local sendingLine = Instance.new("TextLabel")
+sendingLine.Name = "SendingLine"
+sendingLine.Size = UDim2.new(1, -24, 0, 26)
+sendingLine.Position = UDim2.new(0, 12, 0, 7)
+sendingLine.BackgroundTransparency = 1
+sendingLine.RichText = true
+sendingLine.Text = ""
+sendingLine.TextColor3 = Color3.fromRGB(245, 245, 250)
+sendingLine.TextTransparency = 1
+sendingLine.Font = Enum.Font.GothamBold
+sendingLine.TextSize = 15
+sendingLine.ZIndex = 21
+sendingLine.Parent = giftToastFrame
+
+local successLine = Instance.new("TextLabel")
+successLine.Name = "SuccessLine"
+successLine.Size = UDim2.new(1, -24, 0, 22)
+successLine.Position = UDim2.new(0, 12, 0, 33)
+successLine.BackgroundTransparency = 1
+successLine.RichText = true
+successLine.Text = "Gift sent successfully!"
+successLine.TextColor3 = Color3.fromRGB(45, 215, 75)
+successLine.TextTransparency = 1
+successLine.Font = Enum.Font.GothamBold
+successLine.TextSize = 14
+successLine.ZIndex = 21
+successLine.Parent = giftToastFrame
+
+local function showGiftSuccessPopup(itemName: string, resolvedRecipient: string, isInServer: boolean)
+	toastToken += 1
+	local currentToken = toastToken
+
+	local safeItem = escapeRichText(itemName)
+	local safeRecipient = escapeRichText(resolvedRecipient)
+
+	-- Tự mở rộng nhẹ khung nếu tên vật phẩm hoặc tên người nhận dài
+	local estimatedChars = #itemName + #resolvedRecipient
+	local dynamicWidth = math.clamp(440 + math.max(0, estimatedChars - 24) * 5, 440, 620)
+	giftToastFrame.Size = UDim2.new(0, dynamicWidth, 0, 64)
+
+	sendingLine.Text = string.format(
+		"Sending gift <font color=\"rgb(245, 200, 65)\">&lt;%s&gt;</font> to %s...",
+		safeItem,
+		safeRecipient
+	)
+
+	if isInServer then
+		successLine.Text = "Gift sent successfully!"
+	else
+		successLine.Text = "Gift sent successfully! <font color=\"rgb(165, 175, 195)\">(outside server)</font>"
+	end
+
+	giftToastFrame.Visible = true
+	giftToastFrame.BackgroundTransparency = 1
+	toastStroke.Transparency = 1
+	sendingLine.TextTransparency = 1
+	successLine.TextTransparency = 1
+
+	local fadeInInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	TweenService:Create(giftToastFrame, fadeInInfo, { BackgroundTransparency = 0.25 }):Play()
+	TweenService:Create(toastStroke, fadeInInfo, { Transparency = 0.2 }):Play()
+	TweenService:Create(sendingLine, fadeInInfo, { TextTransparency = 0 }):Play()
+	TweenService:Create(successLine, fadeInInfo, { TextTransparency = 0 }):Play()
+
+	task.delay(3.2, function()
+		if currentToken ~= toastToken or not giftToastFrame.Parent then
+			return
+		end
+		local fadeOutInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		TweenService:Create(giftToastFrame, fadeOutInfo, { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(toastStroke, fadeOutInfo, { Transparency = 1 }):Play()
+		TweenService:Create(sendingLine, fadeOutInfo, { TextTransparency = 1 }):Play()
+		local hideTween = TweenService:Create(successLine, fadeOutInfo, { TextTransparency = 1 })
+		hideTween:Play()
+		hideTween.Completed:Wait()
+
+		if currentToken == toastToken and giftToastFrame.Parent then
+			giftToastFrame.Visible = false
+		end
+	end)
+end
+
+-- ==================== HIỂN THỊ ROBUX ẢO Ở PHẦN TOPBAR TRONG GAME ====================
+local gameRobuxHud = Instance.new("Frame")
+gameRobuxHud.Name = "GameRobuxHud"
+gameRobuxHud.Size = UDim2.new(0, 175, 0, 32)
+gameRobuxHud.Position = UDim2.new(1, -190, 0, 8)
+gameRobuxHud.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+gameRobuxHud.BackgroundTransparency = 0.12
+gameRobuxHud.BorderSizePixel = 0
+gameRobuxHud.Visible = false
+gameRobuxHud.ZIndex = 5
+gameRobuxHud.Parent = screenGui
+
+Instance.new("UICorner", gameRobuxHud).CornerRadius = UDim.new(0, 8)
+
+local hudStroke = Instance.new("UIStroke")
+hudStroke.Color = Color3.fromRGB(52, 52, 66)
+hudStroke.Thickness = 1
+hudStroke.Parent = gameRobuxHud
+
+local robuxBadge = Instance.new("TextLabel")
+robuxBadge.Size = UDim2.new(0, 24, 0, 24)
+robuxBadge.Position = UDim2.new(0, 6, 0.5, -12)
+robuxBadge.BackgroundColor3 = Color3.fromRGB(32, 32, 42)
+robuxBadge.Text = "R$"
+robuxBadge.TextColor3 = Color3.fromRGB(165, 235, 185)
+robuxBadge.Font = Enum.Font.GothamBlack
+robuxBadge.TextSize = 11
+robuxBadge.ZIndex = 6
+robuxBadge.Parent = gameRobuxHud
+Instance.new("UICorner", robuxBadge).CornerRadius = UDim.new(1, 0)
+
+local topBarRobuxLabel = Instance.new("TextLabel")
+topBarRobuxLabel.Name = "TopBarRobuxLabel"
+topBarRobuxLabel.Size = UDim2.new(1, -40, 1, 0)
+topBarRobuxLabel.Position = UDim2.new(0, 36, 0, 0)
+topBarRobuxLabel.BackgroundTransparency = 1
+topBarRobuxLabel.Text = "0"
+topBarRobuxLabel.TextColor3 = Color3.fromRGB(245, 245, 255)
+topBarRobuxLabel.TextXAlignment = Enum.TextXAlignment.Left
+topBarRobuxLabel.Font = Enum.Font.GothamBold
+topBarRobuxLabel.TextSize = 13
+topBarRobuxLabel.ZIndex = 6
+topBarRobuxLabel.Parent = gameRobuxHud
+
+-- ==================== NÚT ẢNH BẬT / TẮT GIAO DIỆN SCRIPT ====================
+local toggleIconBtn = Instance.new("ImageButton")
+toggleIconBtn.Name = "HubToggleIcon"
+toggleIconBtn.Size = UDim2.new(0, 52, 0, 52)
+toggleIconBtn.Position = UDim2.new(0, 16, 0.5, -26)
+toggleIconBtn.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+toggleIconBtn.BorderSizePixel = 0
+toggleIconBtn.Image = TOGGLE_IMAGE_ID
+toggleIconBtn.ScaleType = Enum.ScaleType.Crop
+toggleIconBtn.AutoButtonColor = false
+toggleIconBtn.Visible = false
+toggleIconBtn.ZIndex = 8
+toggleIconBtn.Parent = screenGui
+
+Instance.new("UICorner", toggleIconBtn).CornerRadius = UDim.new(0, 12)
+
+local toggleIconStroke = Instance.new("UIStroke")
+toggleIconStroke.Color = Color3.fromRGB(85, 85, 110)
+toggleIconStroke.Thickness = 1.5
+toggleIconStroke.Parent = toggleIconBtn
+
+local toggleIconScale = Instance.new("UIScale")
+toggleIconScale.Scale = 1
+toggleIconScale.Parent = toggleIconBtn
+
+local fallbackIconLabel = Instance.new("TextLabel")
+fallbackIconLabel.Size = UDim2.new(1, 0, 1, 0)
+fallbackIconLabel.BackgroundTransparency = 1
+fallbackIconLabel.Text = "wynz"
+fallbackIconLabel.TextColor3 = Color3.fromRGB(245, 245, 255)
+fallbackIconLabel.Font = Enum.Font.GothamBlack
+fallbackIconLabel.TextSize = 12
+fallbackIconLabel.Visible = (TOGGLE_IMAGE_ID == "")
+fallbackIconLabel.ZIndex = 9
+fallbackIconLabel.Parent = toggleIconBtn
+
+-- ==================== MAIN HUB FRAME (BLACK THEME) ====================
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 344, 0, 348)
+mainFrame.Position = UDim2.new(0.5, -172, 0.5, -174)
+mainFrame.BackgroundColor3 = Color3.fromRGB(11, 11, 14)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Visible = false
+mainFrame.Parent = screenGui
+
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(42, 42, 52)
+mainStroke.Thickness = 1
+mainStroke.Parent = mainFrame
+
+-- Header
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -24, 0, 26)
+titleLabel.Position = UDim2.new(0, 12, 0, 8)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "WynzHub | Black Client"
+titleLabel.TextColor3 = Color3.fromRGB(250, 250, 255)
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 16
+titleLabel.Parent = mainFrame
+
+local function createSectionBox(name: string, yPos: number, height: number): Frame
+	local box = Instance.new("Frame")
+	box.Name = name
+	box.Size = UDim2.new(1, -24, 0, height)
+	box.Position = UDim2.new(0, 12, 0, yPos)
+	box.BackgroundColor3 = Color3.fromRGB(16, 16, 21)
+	box.BorderSizePixel = 0
+	box.Parent = mainFrame
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(34, 34, 44)
+	stroke.Thickness = 1
+	stroke.Parent = box
+	return box
+end
+
+local function styleBlackInput(box: TextBox)
+	box.BackgroundColor3 = Color3.fromRGB(23, 23, 30)
+	box.TextColor3 = Color3.fromRGB(245, 245, 250)
+	box.PlaceholderColor3 = Color3.fromRGB(115, 115, 130)
+	box.Font = Enum.Font.Gotham
+	box.TextSize = 12
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(40, 40, 52)
+	stroke.Thickness = 1
+	stroke.Parent = box
+end
+
+local function createAdjustBtn(parent: Instance, text: string, xScale: number, xOffset: number, wScale: number, wOffset: number): TextButton
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(wScale, wOffset, 0, 26)
+	btn.Position = UDim2.new(xScale, xOffset, 0, 64)
+	btn.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(68, 68, 86)
+	stroke.Thickness = 1
+	stroke.Parent = btn
+	return btn
+end
+
+-- ==================== CHỨC NĂNG 1: NHẬP & CHỈNH SỐ ROBUX THEO Ý MUỐN ====================
+local robuxSection = createSectionBox("RobuxSection", 40, 98)
+
+local robuxSectionTitle = Instance.new("TextLabel")
+robuxSectionTitle.Size = UDim2.new(1, -16, 0, 20)
+robuxSectionTitle.Position = UDim2.new(0, 8, 0, 4)
+robuxSectionTitle.BackgroundTransparency = 1
+robuxSectionTitle.Text = "1. Chỉnh số Robux ảo theo ý muốn (HUD game)"
+robuxSectionTitle.TextColor3 = Color3.fromRGB(210, 210, 225)
+robuxSectionTitle.TextXAlignment = Enum.TextXAlignment.Left
+robuxSectionTitle.Font = Enum.Font.GothamBold
+robuxSectionTitle.TextSize = 12
+robuxSectionTitle.Parent = robuxSection
+
+local robuxInput = Instance.new("TextBox")
+robuxInput.Size = UDim2.new(1, -16, 0, 30)
+robuxInput.Position = UDim2.new(0, 8, 0, 28)
+robuxInput.Text = ""
+robuxInput.PlaceholderText = "Nhập số Robux tùy ý rồi bấm Enter hoặc chọn nút..."
+robuxInput.ClearTextOnFocus = false
+robuxInput.Parent = robuxSection
+styleBlackInput(robuxInput)
+
+local applyRobuxBtn = createAdjustBtn(robuxSection, "Set Robux", 0, 8, 0.30, -8)
+local addRobuxBtn = createAdjustBtn(robuxSection, "+ Cộng", 0.30, 4, 0.24, -6)
+local subRobuxBtn = createAdjustBtn(robuxSection, "- Trừ", 0.54, 2, 0.23, -6)
+local resetRobuxBtn = createAdjustBtn(robuxSection, "Về 0", 0.77, 0, 0.23, -8)
+
+-- ==================== CHỨC NĂNG 2: KÍCH HOẠT CHỨC NĂNG (ON / OFF) ====================
+local toggleSection = createSectionBox("ToggleSection", 146, 152)
+
+local toggleLabel = Instance.new("TextLabel")
+toggleLabel.Size = UDim2.new(1, -120, 0, 26)
+toggleLabel.Position = UDim2.new(0, 8, 0, 6)
+toggleLabel.BackgroundTransparency = 1
+toggleLabel.Text = "2. Kích hoạt Gift & Trừ Robux"
+toggleLabel.TextColor3 = Color3.fromRGB(210, 210, 225)
+toggleLabel.TextXAlignment = Enum.TextXAlignment.Left
+toggleLabel.Font = Enum.Font.GothamBold
+toggleLabel.TextSize = 12
+toggleLabel.Parent = toggleSection
+
+local switchTrack = Instance.new("TextButton")
+switchTrack.Name = "SwitchTrack"
+switchTrack.Size = UDim2.new(0, 84, 0, 28)
+switchTrack.Position = UDim2.new(1, -92, 0, 5)
+switchTrack.BackgroundColor3 = Color3.fromRGB(34, 34, 42)
+switchTrack.Text = ""
+switchTrack.AutoButtonColor = false
+switchTrack.Parent = toggleSection
+Instance.new("UICorner", switchTrack).CornerRadius = UDim.new(1, 0)
+
+local switchStroke = Instance.new("UIStroke")
+switchStroke.Color = Color3.fromRGB(65, 65, 82)
+switchStroke.Thickness = 1
+switchStroke.Parent = switchTrack
+
+local switchStateText = Instance.new("TextLabel")
+switchStateText.Size = UDim2.new(0, 44, 1, 0)
+switchStateText.Position = UDim2.new(0, 34, 0, 0)
+switchStateText.BackgroundTransparency = 1
+switchStateText.Text = "OFF"
+switchStateText.TextColor3 = Color3.fromRGB(165, 165, 180)
+switchStateText.Font = Enum.Font.GothamBold
+switchStateText.TextSize = 11
+switchStateText.Parent = switchTrack
+
+local switchKnob = Instance.new("Frame")
+switchKnob.Size = UDim2.new(0, 22, 0, 22)
+switchKnob.Position = UDim2.new(0, 3, 0.5, -11)
+switchKnob.BackgroundColor3 = Color3.fromRGB(210, 210, 220)
+switchKnob.BorderSizePixel = 0
+switchKnob.Parent = switchTrack
+Instance.new("UICorner", switchKnob).CornerRadius = UDim.new(1, 0)
+
+local targetInput = Instance.new("TextBox")
+targetInput.Size = UDim2.new(0.49, -10, 0, 30)
+targetInput.Position = UDim2.new(0, 8, 0, 40)
+targetInput.Text = ""
+targetInput.PlaceholderText = "Tên người nhận..."
+targetInput.Parent = toggleSection
+styleBlackInput(targetInput)
+
+local itemInput = Instance.new("TextBox")
+itemInput.Size = UDim2.new(0.51, -10, 0, 30)
+itemInput.Position = UDim2.new(0.5, 2, 0, 40)
+itemInput.Text = ""
+itemInput.PlaceholderText = "Tên vật phẩm..."
+itemInput.Parent = toggleSection
+styleBlackInput(itemInput)
+
+local priceInput = Instance.new("TextBox")
+priceInput.Size = UDim2.new(1, -16, 0, 30)
+priceInput.Position = UDim2.new(0, 8, 0, 76)
+priceInput.Text = ""
+priceInput.PlaceholderText = "Giá vật phẩm (Robux bị trừ)..."
+priceInput.Parent = toggleSection
+styleBlackInput(priceInput)
+
+local giftBtn = Instance.new("TextButton")
+giftBtn.Size = UDim2.new(1, -16, 0, 30)
+giftBtn.Position = UDim2.new(0, 8, 0, 112)
+giftBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+giftBtn.Text = "Gift & Trừ Robux (Đang OFF)"
+giftBtn.TextColor3 = Color3.fromRGB(130, 130, 145)
+giftBtn.Font = Enum.Font.GothamBold
+giftBtn.TextSize = 12
+giftBtn.Parent = toggleSection
+Instance.new("UICorner", giftBtn).CornerRadius = UDim.new(0, 6)
+
+local giftStroke = Instance.new("UIStroke")
+giftStroke.Color = Color3.fromRGB(52, 52, 64)
+giftStroke.Thickness = 1
+giftStroke.Parent = giftBtn
+
+-- Status
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -24, 0, 34)
+statusLabel.Position = UDim2.new(0, 12, 0, 306)
+statusLabel.BackgroundTransparency = 1
+statusLabel.TextWrapped = true
+statusLabel.Text = "Trạng thái: Chức năng 2 đang OFF (bấm công tắc để bật)."
+statusLabel.TextColor3 = Color3.fromRGB(155, 155, 172)
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextYAlignment = Enum.TextYAlignment.Top
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 11
+statusLabel.Parent = mainFrame
+
+-- ==================== LOGIC ====================
+local function flashButton(btn: TextButton, color: Color3)
+	local oldColor = btn.BackgroundColor3
+	btn.BackgroundColor3 = color
+	task.delay(0.25, function()
+		if btn and btn.Parent then
+			TweenService:Create(btn, TweenInfo.new(0.2), { BackgroundColor3 = oldColor }):Play()
+		end
+	end)
+end
+
+local function setHubVisible(visible: boolean)
+	isHubVisible = visible
+	mainFrame.Visible = visible
+
+	if visible then
+		toggleIconStroke.Color = Color3.fromRGB(120, 215, 155)
+		TweenService:Create(toggleIconScale, TweenInfo.new(0.15), { Scale = 1.0 }):Play()
+	else
+		toggleIconStroke.Color = Color3.fromRGB(75, 75, 95)
+		TweenService:Create(toggleIconScale, TweenInfo.new(0.15), { Scale = 0.94 }):Play()
+	end
+end
+
+do
+	local dragging = false
+	local movedFar = false
+	local dragStart: Vector2? = nil
+	local startPos: UDim2? = nil
+
+	toggleIconBtn.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			movedFar = false
+			dragStart = Vector2.new(input.Position.X, input.Position.Y)
+			startPos = toggleIconBtn.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input: InputObject)
+		if not dragging or not dragStart or not startPos then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			local delta = Vector2.new(input.Position.X, input.Position.Y) - dragSt
